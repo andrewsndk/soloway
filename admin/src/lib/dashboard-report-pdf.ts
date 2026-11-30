@@ -55,9 +55,18 @@ export async function downloadDashboardStatsPdf(input: DashboardStatsPdfInput) {
   requireReportAccess(input.days.map((day) => day.date));
   const { jsPDF } = await import("jspdf");
   const canvas = await drawReportCanvas(input);
-  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4", compress: true });
   const pageWidthMm = pdf.internal.pageSize.getWidth();
   const pageHeightMm = pdf.internal.pageSize.getHeight();
+
+  // Keep short daily reports together rather than splitting a totals row.
+  if (canvas.height <= pageHeightPx * 1.3) {
+    const scale = Math.min(pageWidthMm / canvas.width, pageHeightMm / canvas.height);
+    const width = canvas.width * scale;
+    pdf.addImage(canvas.toDataURL("image/png"), "PNG", (pageWidthMm - width) / 2, 0, width, canvas.height * scale);
+    pdf.save(`soloway-statystyka-${safeFileDate(input.rangeLabel)}.pdf`);
+    return;
+  }
 
   for (let offset = 0, page = 0; offset < canvas.height; offset += pageHeightPx, page += 1) {
     const slice = document.createElement("canvas");
