@@ -29,6 +29,16 @@ export function SubscriptionPanel({ clientId, compact = false }: { clientId: str
       return data;
     },
   });
+  const { data: prepayment } = useQuery({
+    queryKey: ["subscription-prepayment", subscription?.id],
+    enabled: Boolean(subscription?.id),
+    queryFn: async () => {
+      const { data, error } = await supabase.from("subscription_prepayments").select("*").eq("subscription_id", subscription!.id).maybeSingle();
+      if (error) throw error;
+      return data;
+    },
+  });
+  const prepaidMethod = prepayment?.payment_method === "card" ? "оплачено карткою" : "оплачено готівкою";
   const activateMut = useMutation({
     mutationFn: async (selectedPaymentMethod: "оплачено готівкою" | "оплачено карткою") => {
       if (!subscription || subscription.status !== "pending") return;
@@ -39,14 +49,15 @@ export function SubscriptionPanel({ clientId, compact = false }: { clientId: str
         .gt("amount", 0)
         .maybeSingle();
       if (chargeError) throw chargeError;
-      if (!charge) throw new Error("У бронюванні відсутня сума оплати абонемента. Спочатку перевірте оплату пакета.");
+      if (!charge && !prepayment) throw new Error("У бронюванні відсутня сума оплати абонемента. Спочатку перевірте оплату пакета.");
+      if (prepayment && !firstBooking) throw new Error("Спочатку створіть перше бронювання за цим пакетом, потім активуйте його.");
       const now = new Date();
-      const startAt = subscription.starts_at ?? subscriptionStartFromBookingDate(firstBooking?.visit_date) ?? now.toISOString();
+      const startAt = prepayment ? subscriptionStartFromBookingDate(firstBooking?.visit_date)! : subscription.starts_at ?? subscriptionStartFromBookingDate(firstBooking?.visit_date) ?? now.toISOString();
       const { data, error } = await supabase.from("client_subscriptions").update({
         status: "active",
         starts_at: startAt,
         expires_at: addThirtyDays(new Date(startAt)),
-        paid_at: now.toISOString(),
+        paid_at: prepayment ? subscription.paid_at : now.toISOString(),
         activated_at: now.toISOString(),
       }).eq("id", subscription.id).select("*").single();
       if (error) throw error;
@@ -79,7 +90,9 @@ export function SubscriptionPanel({ clientId, compact = false }: { clientId: str
     return (
       <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-violet-200 bg-violet-50/60 px-2 py-1.5 text-xs">
         <span className="flex items-center gap-1 font-medium text-violet-900"><Star className="h-3.5 w-3.5" />{label}</span>
-        {subscription.status === "pending" ? (
+        {subscription.status === "pending" && prepayment ? (
+          <><Badge variant="secondary">Передоплату отримано</Badge><Button size="sm" onClick={() => activateMut.mutate(prepaidMethod)} disabled={activateMut.isPending}>Активувати</Button></>
+        ) : subscription.status === "pending" ? (
           <>
             <Select value={paymentMethod} onValueChange={(value) => setPaymentMethod(value as typeof paymentMethod)}>
               <SelectTrigger className="h-7 w-[108px] px-2 text-xs"><SelectValue placeholder="Оплата" /></SelectTrigger>
@@ -103,7 +116,9 @@ export function SubscriptionPanel({ clientId, compact = false }: { clientId: str
         <Badge variant={subscription.status === "active" ? "default" : "secondary"}>{subscription.status === "active" ? "Активний" : "Очікує активації"}</Badge>
       </div>
       <div className="mt-1 text-sm text-violet-800">{plan.label} · {formatVisitUAH(subscription.amount)}</div>
-      {subscription.status === "pending" ? (
+      {subscription.status === "pending" && prepayment ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2"><Badge variant="secondary">Передоплату отримано · {prepayment.payment_method === "card" ? "картка" : "готівка"}</Badge><Button size="sm" onClick={() => activateMut.mutate(prepaidMethod)} disabled={activateMut.isPending}><CreditCard className="mr-2 h-4 w-4" />Активувати з першого візиту</Button></div>
+      ) : subscription.status === "pending" ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Select value={paymentMethod} onValueChange={(value) => setPaymentMethod(value as typeof paymentMethod)}>
             <SelectTrigger className="w-[150px]"><SelectValue placeholder="Спосіб оплати" /></SelectTrigger>

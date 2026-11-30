@@ -172,6 +172,12 @@ export type Database = {
           },
         ]
       }
+      subscription_prepayments: {
+        Row: { id: string; reference: string; client_id: string; subscription_id: string | null; plan_type: string; amount: number; payment_date: string; payment_method: string; note: string | null; created_at: string }
+        Insert: { id?: string; reference: string; client_id: string; subscription_id?: string | null; plan_type: string; amount: number; payment_date: string; payment_method: string; note?: string | null; created_at?: string }
+        Update: { subscription_id?: string | null; note?: string | null }
+        Relationships: []
+      }
       client_subscriptions: {
         Row: {
           id: string

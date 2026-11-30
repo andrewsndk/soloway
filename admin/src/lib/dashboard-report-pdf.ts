@@ -43,6 +43,7 @@ export type DashboardStatsPdfInput = {
   statuses: ReportStatus[];
   expenses: ReportExpense[];
   cashBalance: number;
+  prepayments?: Array<{ name: string; date: string; amount: number; paymentMethod: "cash" | "card" }>;
 };
 
 const pageWidthPx = 1240;
@@ -79,7 +80,8 @@ export async function downloadDashboardStatsPdf(input: DashboardStatsPdfInput) {
 
 async function drawReportCanvas(input: DashboardStatsPdfInput) {
   const expensesHeight = input.expenses.length ? input.expenses.length * 44 + 130 : 112;
-  const height = Math.max(1180, 720 + expensesHeight);
+  const prepaymentHeight = input.prepayments?.length ? 160 + input.prepayments.length * 44 : 0;
+  const height = 2200 + expensesHeight + prepaymentHeight;
   const canvas = document.createElement("canvas");
   canvas.width = pageWidthPx;
   canvas.height = height;
@@ -117,7 +119,7 @@ async function drawReportCanvas(input: DashboardStatsPdfInput) {
 
   y = drawSectionTitle(ctx, "Головне", y);
   y = drawMetricGrid(ctx, y, [
-    ["Отримано", formatUAH(input.money.received), "Оплачені бронювання"],
+    ["Отримано", formatUAH(input.money.received), "Візити та передоплати"],
     ["Витрати", formatUAH(expensesTotal), input.expenses.length ? `${input.expenses.length} позицій` : "Не додано"],
     ["Після витрат", formatUAH(netReceived), netReceived >= 0 ? "Чистий підсумок" : "Мінус"],
   ], 3, 160, true);
@@ -145,12 +147,20 @@ async function drawReportCanvas(input: DashboardStatsPdfInput) {
     ].filter(Boolean).join(" · "));
   }
 
+  if (input.prepayments?.length) {
+    y = drawSectionTitle(ctx, "Передоплати абонементів (вже у підсумку)", y + 28);
+    y = drawExpenseTable(ctx, y, input.prepayments.map(row => ({ name: `${row.name} · ${row.date.split('-').reverse().join('.')}`, amount: row.amount, paymentMethod: row.paymentMethod })), sum(input.prepayments.map(row => row.amount)), "Передоплата", "Разом передоплати");
+  }
   y = drawSectionTitle(ctx, "Витрати", y + 28);
   y = drawExpenseTable(ctx, y, input.expenses, expensesTotal);
 
   drawText(ctx, "Тільки ключові показники для швидкого перегляду в месенджері.", margin, y + 16, 18, "#8a786a", "600");
 
-  return canvas;
+  const result = document.createElement("canvas");
+  result.width = canvas.width;
+  result.height = Math.ceil(y + 80);
+  result.getContext("2d")!.drawImage(canvas, 0, 0);
+  return result;
 }
 
 function drawMetricGrid(
@@ -180,11 +190,11 @@ function drawMetricGrid(
   return y + Math.ceil(items.length / columns) * (cardHeight + gap);
 }
 
-function drawExpenseTable(ctx: CanvasRenderingContext2D, y: number, expenses: ReportExpense[], total: number) {
+function drawExpenseTable(ctx: CanvasRenderingContext2D, y: number, expenses: ReportExpense[], total: number, heading = "Витрата", totalLabel = "Разом витрати") {
   const width = pageWidthPx - margin * 2;
   ctx.fillStyle = "#fce8ca";
   roundRect(ctx, margin, y, width, 50, 14, true);
-  drawText(ctx, "Витрата", margin + 24, y + 32, 18, "#5b4031", "900");
+  drawText(ctx, heading, margin + 24, y + 32, 18, "#5b4031", "900");
   drawText(ctx, "Оплата", margin + width - 330, y + 32, 18, "#5b4031", "900");
   drawText(ctx, "Сума", margin + width - 170, y + 32, 18, "#5b4031", "900");
 
@@ -206,7 +216,7 @@ function drawExpenseTable(ctx: CanvasRenderingContext2D, y: number, expenses: Re
   const totalTop = y + 68 + expenses.length * 44;
   ctx.fillStyle = "#fff1df";
   roundRect(ctx, margin, totalTop, width, 44, 12, true);
-  drawText(ctx, "Разом витрати", margin + 24, totalTop + 29, 20, "#5b4031", "900");
+  drawText(ctx, totalLabel, margin + 24, totalTop + 29, 20, "#5b4031", "900");
   drawText(ctx, formatUAH(total), margin + width - 170, totalTop + 29, 20, "#5b4031", "900");
   return totalTop + 72;
 }

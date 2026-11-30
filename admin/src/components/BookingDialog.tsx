@@ -395,11 +395,15 @@ export function BookingDialog({
             const { data: createdSubscription, error: subscriptionError } = await supabase
               .from("client_subscriptions")
               .insert({ client_id: clientId, plan_type: plan.key, visits_limit: plan.visitsLimit, amount: plan.amount, starts_at: subscriptionStartFromBookingDate(draft.visit_date) })
-              .select("id")
+              .select("id,amount,paid_at")
               .single();
             if (subscriptionError) throw subscriptionError;
             subscriptionId = createdSubscription.id;
             createdSubscriptionId = createdSubscription.id;
+            // An AFTER INSERT trigger may attach an earlier advance to this package.
+            const { data: prepared, error: preparedError } = await supabase.from("client_subscriptions").select("amount,paid_at").eq("id", subscriptionId).single();
+            if (preparedError) throw preparedError;
+            bookingAmount = prepared.paid_at ? 0 : Number(prepared.amount);
           }
         }
       }

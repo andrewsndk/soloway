@@ -31,6 +31,7 @@ import { actualStayMinutes, bookingStartDateTime, calcExtraDue, formatDate, form
 import { formatLabel, fetchSettings } from "@/lib/settings";
 import { compactDiff, logActionQuietly } from "@/lib/audit";
 import { downloadDashboardStatsPdf } from "@/lib/dashboard-report-pdf";
+import { addPrepayments, fetchPrepayments, prepaymentsInRange } from "@/lib/prepayments";
 import logoSrc from "@/assets/l.png";
 import {
   AlertTriangle,
@@ -78,6 +79,7 @@ function DashboardPage() {
   const finance = useFinanceAccess();
   const qc = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
+  const { data: prepayments = [], isError: prepaymentsError, isPending: prepaymentsLoading } = useQuery({ queryKey: ["subscription-prepayments"], queryFn: fetchPrepayments });
   const { data: bookings } = useQuery({
     queryKey: ["bookings"],
     queryFn: async () => {
@@ -189,7 +191,7 @@ function DashboardPage() {
     [allClients],
   );
 
-  const todayMoney = moneyStats(todaysBookings);
+  const todayMoney = addPrepayments(moneyStats(todaysBookings), prepaymentsInRange(prepayments, today));
   const statsRange = useMemo(
     () => getStatsRange(finance ? statsRangeMode : "custom", {
       today,
@@ -211,7 +213,8 @@ function DashboardPage() {
         .sort(byDateTimeAsc),
     [allBookings, statsRange.end, statsRange.start, statsRangeInvalid],
   );
-  const periodMoney = moneyStats(periodBookings);
+  const periodPrepayments = statsRangeInvalid ? [] : prepaymentsInRange(prepayments, statsRange.start, statsRange.end);
+  const periodMoney = addPrepayments(moneyStats(periodBookings), periodPrepayments);
   const periodExpenses = useMemo(
     () => statsRangeInvalid ? [] : cashExpenses
       .filter((expense) => expense.expense_date >= statsRange.start && expense.expense_date <= statsRange.end)
@@ -229,7 +232,7 @@ function DashboardPage() {
   const periodDays = useMemo(
     () => statsRangeInvalid ? [] : buildDateRange(statsRange.start, statsRange.end).map((date) => {
       const dayBookings = allBookings.filter((booking) => booking.visit_date === date);
-      const money = moneyStats(dayBookings);
+      const money = addPrepayments(moneyStats(dayBookings), prepaymentsInRange(prepayments, date));
       const visits = visitStats(dayBookings);
       return {
         date,
@@ -240,7 +243,7 @@ function DashboardPage() {
         amount: money.received,
       };
     }),
-    [allBookings, statsRange.end, statsRange.start, statsRangeInvalid],
+    [allBookings, prepayments, statsRange.end, statsRange.start, statsRangeInvalid],
   );
   const maxPeriodAmount = Math.max(...periodDays.map((day) => day.amount), 1);
   const todayVisits = visitStats(todaysBookings);
@@ -445,6 +448,10 @@ function DashboardPage() {
   };
 
   const downloadStatsPdf = async () => {
+    if (prepaymentsError || prepaymentsLoading) {
+      toast.error("Передоплати ще не завантажені. Повторіть формування звіту.");
+      return;
+    }
     const expenses = statsPdfExpenses
       .map((expense) => ({
         name: expense.name.trim(),
@@ -468,6 +475,7 @@ function DashboardPage() {
         statuses: periodStatusSummary,
         expenses: [...periodExpenses, ...expenses],
         cashBalance: periodMoney.cash - cashExpenses,
+        prepayments: periodPrepayments.map(row => ({ name: clientMetaById.get(row.client_id)?.child_name ?? "Дитина", date: row.payment_date, amount: Number(row.amount), paymentMethod: row.payment_method === "card" ? "card" : "cash" })),
       });
       setStatsPdfOpen(false);
       toast.success("PDF звіт сформовано");
@@ -479,6 +487,7 @@ function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      {(prepaymentsError || prepaymentsLoading) && <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">{prepaymentsError ? "Не вдалося завантажити передоплати. Фінансові підсумки неповні — оновіть сторінку." : "Завантаження передоплат: фінансові підсумки уточнюються…"}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">Дашборд</h1>
@@ -736,6 +745,7 @@ function DashboardPage() {
               <CardHeader><CardTitle>Фінанси за період</CardTitle></CardHeader>
               <CardContent className="space-y-4">
                 <MoneyLine icon={<TrendingUp className="h-4 w-4" />} label="Отримано оплат" value={periodMoney.received} />
+                <MoneyLine icon={<CreditCard className="h-4 w-4" />} label="З них передоплати абонементів" value={periodMoney.prepaid} />
                 <MoneyLine icon={<Banknote className="h-4 w-4" />} label="Оплачено готівкою" value={periodMoney.cash} />
                 <MoneyLine icon={<CreditCard className="h-4 w-4" />} label="Оплачено карткою" value={periodMoney.card} />
                 <MoneyLine icon={<AlertTriangle className="h-4 w-4" />} label="Очікується оплата" value={periodMoney.expected} />

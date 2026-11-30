@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { logActionQuietly } from "@/lib/audit";
+import { fetchPrepayments } from "@/lib/prepayments";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -23,6 +24,8 @@ export const Route = createFileRoute("/_authenticated/receipts")({
 });
 
 function ReceiptsPage() {
+  const { data: prepayments = [], isError: prepaymentsError } = useQuery({ queryKey: ["subscription-prepayments"], queryFn: fetchPrepayments });
+  const { data: paymentClients = [] } = useQuery({ queryKey: ["prepayment-clients"], queryFn: async () => { const { data, error } = await supabase.from("clients").select("id,child_name,parent_name"); if (error) throw error; return data ?? []; } });
   const qc = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
   const [expenseDate, setExpenseDate] = useState(today());
@@ -139,6 +142,14 @@ function ReceiptsPage() {
         <p className="text-sm text-muted-foreground">Один запис витрати враховується в касі та PDF-звіті. Чек можна додати як підтвердження.</p>
       </div>
 
+      <Card>
+        <CardHeader><CardTitle>Передоплати абонементів</CardTitle></CardHeader>
+        <CardContent className="space-y-2">
+          {prepaymentsError && <p role="alert">Не вдалося завантажити передоплати. Оновіть сторінку.</p>}
+          {prepayments.map(row => <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-3"><div className="min-w-0"><span className="font-medium">{paymentClients.find(c => c.id === row.client_id)?.child_name ?? "Дитина"}</span><span className="ml-2 text-sm text-muted-foreground">{formatDate(row.payment_date)} · {row.payment_method === "card" ? "Картка" : "Готівка"}</span><div className="text-sm text-muted-foreground">{row.subscription_id ? "Оплата прив’язана до пакета" : "Оплата наступного пакета"}</div></div><strong>{formatUAH(row.amount)}</strong></div>)}
+          {!prepayments.length && !prepaymentsError && <p className="text-sm text-muted-foreground">Передоплат немає.</p>}
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader><CardTitle>Витрати та каса</CardTitle></CardHeader>
         <CardContent className="space-y-4">
