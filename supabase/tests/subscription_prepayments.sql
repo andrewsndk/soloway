@@ -3,7 +3,7 @@ begin;
 -- Local stage has only an auth.uid stub. This helper is rolled back with the test.
 create function auth.jwt() returns jsonb language sql stable as 'select coalesce(nullif(current_setting(''request.jwt.claims'',true),''''),''{}'')::jsonb';
 create role service_role;
-\ir ../migrations/20261130134313_subscription_prepayments.sql
+\ir ../migrations/20261130134946_subscription_prepayments.sql
 do $$
 declare c uuid; s uuid; b uuid; old_s uuid; receipt uuid; v numeric; n integer;
 begin
