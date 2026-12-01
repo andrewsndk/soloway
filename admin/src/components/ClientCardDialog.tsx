@@ -195,7 +195,7 @@ export function ClientCardDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[92vh] max-w-[min(1120px,calc(100vw-2rem))] overflow-y-auto">
+        <DialogContent className="min-w-0 grid-cols-[minmax(0,1fr)] max-h-[92vh] max-w-[min(1120px,calc(100vw-2rem))] overflow-y-auto">
           <DialogHeader>
             <div className="flex flex-col gap-3 pr-8 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -215,7 +215,7 @@ export function ClientCardDialog({
           </DialogHeader>
 
         {client && (
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <div className="grid gap-4 md:grid-cols-[180px_1fr]">
               {editing ? (
                 <ClientPhotoUpload clientId={client.id} childName={client.child_name} photoUrl={client.photo_url} />
