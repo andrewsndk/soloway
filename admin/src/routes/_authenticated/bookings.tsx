@@ -24,6 +24,7 @@ import { VisitNoteEditor } from "@/components/VisitNoteEditor";
 import { BirthdayBadge } from "@/components/BirthdayBadge";
 import { SoloAssistantButton } from "@/components/SoloAssistant";
 import { SubscriptionPanel } from "@/components/SubscriptionPanel";
+import { invalidateSubscriptions } from "@/lib/subscription-cache";
 import { LunchStatusQuickSelect, LunchStatusSelect } from "@/components/LunchStatus";
 import type { LunchStatus } from "@/lib/lunch";
 import { fetchSettings, formatLabel } from "@/lib/settings";
@@ -148,6 +149,7 @@ function BookingsPage() {
     },
     onSuccess: () => {
       toast.success("Видалено");
+      invalidateSubscriptions(qc);
       qc.invalidateQueries({ queryKey: ["bookings"] });
     },
     onError: (e: Error) => toast.error(e.message),
@@ -226,6 +228,7 @@ function BookingsPage() {
     },
     onSuccess: () => {
       toast.success("Статус оновлено");
+      invalidateSubscriptions(qc);
       setCompletionBooking(null);
       setCompletionComment("");
       setCompletionParentSummary("");
@@ -601,7 +604,7 @@ function BookingListRow({
           <div className="mt-1 break-words text-sm text-muted-foreground">
             {booking.parent_name} · {booking.phone || "без телефону"}
           </div>
-          {booking.client_id ? <SubscriptionPanel clientId={booking.client_id} compact /> : null}
+          {booking.client_id ? <SubscriptionPanel clientId={booking.client_id} subscriptionId={booking.subscription_id ?? null} bookingId={booking.id} compact /> : null}
         </div>
 
         <div className="min-w-0 text-sm">

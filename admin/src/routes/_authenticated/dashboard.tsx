@@ -24,6 +24,7 @@ import { VisitNoteEditor } from "@/components/VisitNoteEditor";
 import { BirthdayBadge } from "@/components/BirthdayBadge";
 import { SoloAssistantButton } from "@/components/SoloAssistant";
 import { SubscriptionPanel } from "@/components/SubscriptionPanel";
+import { invalidateSubscriptions } from "@/lib/subscription-cache";
 import { LunchStatusQuickSelect, LunchStatusSelect } from "@/components/LunchStatus";
 import type { LunchStatus } from "@/lib/lunch";
 import { PAYMENT_STATUSES, statusAfterPaymentChange, hasBookingCharge } from "@/lib/payment";
@@ -337,6 +338,7 @@ function DashboardPage() {
       setCompletionComment("");
       setCompletionParentSummary("");
       setCompletionLunchStatus("");
+      invalidateSubscriptions(qc);
       qc.invalidateQueries({ queryKey: ["bookings"] });
       qc.invalidateQueries({ queryKey: ["client-bookings"] });
       qc.invalidateQueries({ queryKey: ["audit-logs-dashboard"] });
@@ -1074,7 +1076,7 @@ function BookingWorkRow({
           <div className="mt-1 break-words text-sm text-muted-foreground">
             {booking.parent_name} · {booking.phone || "без телефону"} · {settings ? formatLabel(settings.formats, booking.format) : booking.format}
           </div>
-          {booking.client_id ? <SubscriptionPanel clientId={booking.client_id} compact /> : null}
+          {booking.client_id ? <SubscriptionPanel clientId={booking.client_id} subscriptionId={booking.subscription_id ?? null} bookingId={booking.id} compact /> : null}
           <div className="mt-1 text-sm font-medium">{formatVisitUAH(booking.amount)}</div>
         </div>
         <CheckInOutControls

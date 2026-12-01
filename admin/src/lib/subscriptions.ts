@@ -19,7 +19,13 @@ export function subscriptionLabel(planType?: string | null, used?: number | null
   if (plan.key === "unlimited_month") {
     return `Абонемент ★ ∞ до ${expiresAt ? new Date(expiresAt).toLocaleDateString("uk-UA") : "—"}`;
   }
-  return `Абонемент ★ ${used ?? 0}/${limit ?? 10}`;
+  return `Абонемент ★ використано ${used ?? 0}/${limit ?? 10}`;
+}
+
+export function completedSubscriptionVisit(visits: Array<{ id: string; status: string }>, bookingId?: string) {
+  if (!bookingId) return null;
+  const index = visits.filter(visit => visit.status === "Завершено").findIndex(visit => visit.id === bookingId);
+  return index < 0 ? null : index + 1;
 }
 
 export function addThirtyDays(date = new Date()) {

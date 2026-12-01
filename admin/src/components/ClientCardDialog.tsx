@@ -419,6 +419,8 @@ function VisitHistoryRow({
 }: {
   booking: {
     id: string;
+    client_id?: string | null;
+    subscription_id?: string | null;
     child_name: string;
     visit_date: string;
     visit_time: string | null;
@@ -442,7 +444,7 @@ function VisitHistoryRow({
         <div>{formatDateTime(checkInAt)} → {formatDateTime(booking.check_out_at)}</div>
         <div className="text-muted-foreground">{formatDuration(actualStayMinutes(checkInAt, booking.check_out_at))}</div>
       </TableCell>
-      <TableCell>{settings ? formatLabel(settings.formats, booking.format) : booking.format}</TableCell>
+      <TableCell>{settings ? formatLabel(settings.formats, booking.format) : booking.format}{booking.client_id && booking.subscription_id ? <SubscriptionPanel clientId={booking.client_id} subscriptionId={booking.subscription_id} bookingId={booking.id} compact readOnly /> : null}</TableCell>
       <TableCell>{booking.hours ?? "—"}</TableCell>
       <TableCell className="text-right">{formatVisitUAH(booking.amount)}</TableCell>
       <TableCell><Badge variant={booking.status === "Скасовано" ? "destructive" : "secondary"}>{booking.status}</Badge></TableCell>

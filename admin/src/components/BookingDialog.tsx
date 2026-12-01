@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { invalidateSubscriptions } from "@/lib/subscription-cache";
 import { canSeeVisitAmounts } from '@/lib/finance-access';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -473,6 +474,7 @@ export function BookingDialog({
     },
     onSuccess: () => {
       toast.success(draft.id ? "Бронювання оновлено" : "Бронювання створено");
+      invalidateSubscriptions(qc);
       qc.invalidateQueries({ queryKey: ["bookings"] });
       qc.invalidateQueries({ queryKey: ["clients"] });
       qc.invalidateQueries({ queryKey: ["client-bookings"] });
