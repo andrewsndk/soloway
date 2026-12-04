@@ -1,9 +1,13 @@
 \set ON_ERROR_STOP on
 begin;
--- Local stage has only an auth.uid stub. This helper is rolled back with the test.
+set local time zone 'Europe/Kyiv';
+-- Support both the legacy lightweight harness and the already migrated full stack.
+select to_regclass('public.subscription_prepayments') is null as bootstrap \gset
+\if :bootstrap
 create function auth.jwt() returns jsonb language sql stable as 'select coalesce(nullif(current_setting(''request.jwt.claims'',true),''''),''{}'')::jsonb';
 create role service_role;
 \ir ../migrations/20261130134946_subscription_prepayments.sql
+\endif
 do $$
 declare c uuid; s uuid; b uuid; old_s uuid; receipt uuid; v numeric; n integer;
 begin
@@ -33,6 +37,8 @@ begin
  insert into public.client_subscriptions(client_id,plan_type,amount,visits_limit) values(c,'hour_3',7200,10) returning id into s;
  insert into public.bookings(client_id,child_name,parent_name,format,visit_date,visit_time,amount,subscription_id,subscription_plan,status) values(c,'ORDINARY TEST','TEST','hour_3',current_date,'12:00',0,s,'hour_3','Нове') returning id into b;
  if (select amount from public.bookings where id=b)<>7200 then raise exception 'Ordinary first charge was broken'; end if;
+ -- A pending quote can be moved into a receipt; a legacy amount already paid cannot.
+ update public.bookings set payment_status='оплачено готівкою' where id=b;
  begin insert into public.subscription_prepayments(reference,client_id,subscription_id,plan_type,amount,payment_date,payment_method) values('TEST-4',c,s,'hour_3',7200,current_date,'cash'); raise exception 'Existing charge allowed receipt double counting'; exception when raise_exception then if sqlerrm='Existing charge allowed receipt double counting' then raise; end if; end;
 end $$;
 set local role authenticated;
