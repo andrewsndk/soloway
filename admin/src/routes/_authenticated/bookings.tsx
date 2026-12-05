@@ -1,3 +1,4 @@
+import { fetchBookings } from "@/lib/bookings-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -66,17 +67,9 @@ function BookingsPage() {
   const qc = useQueryClient();
   const search = Route.useSearch();
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
-  const { data: bookings } = useQuery({
+  const { data: bookings, isError: historyError } = useQuery({
     queryKey: ["bookings"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("bookings")
-        .select("*")
-        .order("visit_date", { ascending: false })
-        .order("visit_time", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: fetchBookings,
   });
   const { data: clientLabels } = useQuery({
     queryKey: ["client-attention-labels"],
@@ -352,13 +345,14 @@ function BookingsPage() {
           <p className="text-sm text-muted-foreground">Усі візити дітей у вашому просторі</p>
         </div>
         <div className="flex gap-2">
-          {canSeeFinance() && <Button variant="outline" onClick={exportCSV}><Download className="mr-1 h-4 w-4" />Експорт CSV</Button>}
+          {canSeeFinance() && <Button variant="outline" onClick={exportCSV} disabled={historyError || !bookings}><Download className="mr-1 h-4 w-4" />Експорт CSV</Button>}
           <Button onClick={() => { setEditing(undefined as never); setOpen(true); }}>
             <Plus className="mr-1 h-4 w-4" />Додати
           </Button>
         </div>
       </div>
 
+      {historyError && <p role="alert" className="text-sm text-destructive">Не вдалося завантажити всі бронювання. Оновіть сторінку.</p>}
       <Tabs defaultValue="list">
         <TabsList>
           <TabsTrigger value="list">Список</TabsTrigger>

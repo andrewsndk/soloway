@@ -1,3 +1,4 @@
+import { clearedBookingSubscription, isOtherSource, splitBookingSource, subscriptionAppliesOn } from "@/lib/booking-draft";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -82,20 +83,6 @@ function bookingFormatLabel(format: { key: string; label: string }) {
   return format.key === "other" ? "Кастомний час" : format.label;
 }
 
-function isOtherSource(source?: string | null) {
-  return (source ?? "").trim().toLowerCase().startsWith("інш");
-}
-
-function splitSource(source?: string | null) {
-  const value = source?.trim() ?? "";
-  if (!isOtherSource(value)) return { source: value, source_detail: "" };
-  const [base, ...detailParts] = value.split(":");
-  return {
-    source: "Інше",
-    source_detail: detailParts.join(":").trim(),
-  };
-}
-
 type BookingDraft = {
   id?: string;
   client_id?: string | null;
@@ -121,7 +108,7 @@ type BookingDraft = {
   subscription_plan: SubscriptionPlan | "";
 };
 
-const emptyDraft: BookingDraft = {
+const emptyDraft = (): BookingDraft => ({
   client_id: null,
   parent_name: "",
   child_name: "",
@@ -143,7 +130,7 @@ const emptyDraft: BookingDraft = {
   lunch_status: "",
   subscription_id: null,
   subscription_plan: "",
-};
+});
 
 export function BookingDialog({
   open,
@@ -190,22 +177,18 @@ export function BookingDialog({
   useEffect(() => {
     if (open) {
       setIgnoredSubscriptionId(null);
-      const nextDraft = { ...emptyDraft, ...defaults, ...initial } as BookingDraft;
-      const parsedSource = splitSource(nextDraft.source);
+      const nextDraft = { ...emptyDraft(), ...defaults, ...initial } as BookingDraft;
+      const parsedSource = splitBookingSource(nextDraft.source, nextDraft.source_detail);
       const custom_end_time = nextDraft.format === "other"
-        ? nextDraft.custom_end_time || endTimeFromStartAndHours(nextDraft.visit_time, nextDraft.hours)
+        ? initial?.custom_end_time || defaults?.custom_end_time || endTimeFromStartAndHours(nextDraft.visit_time, nextDraft.hours)
         : nextDraft.custom_end_time;
       setDraft({ ...nextDraft, ...parsedSource, custom_end_time });
     }
   }, [open, initial, defaults]);
 
   useEffect(() => {
-    if (!open || draft.id || draft.subscription_id || !openSubscription || ignoredSubscriptionId === openSubscription.id) return;
-    if (openSubscription.status === "active" && draft.visit_date) {
-      const toKyivDate = (iso: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
-      if ((openSubscription.starts_at && draft.visit_date < toKyivDate(openSubscription.starts_at)) ||
-          (openSubscription.expires_at && draft.visit_date >= toKyivDate(openSubscription.expires_at))) return;
-    }
+    if (!open || draft.id || draft.subscription_id || draft.subscription_plan || !openSubscription || ignoredSubscriptionId === openSubscription.id) return;
+    if (!draft.visit_date || !subscriptionAppliesOn(openSubscription, draft.visit_date)) return;
     const plan = getSubscriptionPlan(openSubscription.plan_type);
     if (!plan) return;
     setDraft((current) => ({
@@ -216,7 +199,7 @@ export function BookingDialog({
       amount: "0",
       amount_override: false,
     }));
-  }, [draft.id, draft.subscription_id, draft.visit_date, ignoredSubscriptionId, open, openSubscription]);
+  }, [draft.id, draft.subscription_id, draft.subscription_plan, draft.visit_date, ignoredSubscriptionId, open, openSubscription]);
 
   const customDurationHours = useMemo(
     () => durationHoursFromTimes(draft.visit_time, draft.custom_end_time),
@@ -255,6 +238,7 @@ export function BookingDialog({
   const applyClient = (client: NonNullable<typeof clients>[number]) => {
     setDraft((current) => ({
       ...current,
+      ...(current.client_id !== client.id && current.subscription_id ? clearedBookingSubscription : {}),
       client_id: client.id,
       parent_name: client.parent_name ?? "",
       child_name: client.child_name ?? "",
@@ -262,8 +246,21 @@ export function BookingDialog({
     }));
   };
 
-  const clearSelectedClient = () => {
-    setDraft((current) => ({ ...current, client_id: null }));
+  const detachClient = (current: BookingDraft) => ({
+    ...current,
+    ...(current.subscription_id ? clearedBookingSubscription : {}),
+    client_id: null,
+  });
+  const clearSelectedClient = () => setDraft(detachClient);
+  const identityLocked = Boolean(draft.id && draft.subscription_id);
+
+  const updateVisitDate = (visit_date: string) => {
+    setDraft((current) => ({
+      ...current,
+      ...(!current.id && openSubscription && current.subscription_id === openSubscription.id &&
+        !subscriptionAppliesOn(openSubscription, visit_date) ? clearedBookingSubscription : {}),
+      visit_date,
+    }));
   };
 
   useEffect(() => {
@@ -283,6 +280,7 @@ export function BookingDialog({
   const mutation = useMutation({
     mutationFn: async () => {
       if (!settings) throw new Error("Налаштування не завантажились");
+      if (!draft.visit_date) throw new Error("Оберіть дату візиту");
       if (!draft.parent_name.trim() || !draft.child_name.trim()) {
         throw new Error("Вкажіть ім'я батьків та дитини");
       }
@@ -367,10 +365,14 @@ export function BookingDialog({
         if (subscriptionId) {
           const { data: linkedSubscription, error: linkedError } = await supabase
             .from("client_subscriptions")
-            .select("id,plan_type,status")
+            .select("id,client_id,plan_type,status,starts_at,expires_at")
             .eq("id", subscriptionId)
             .single();
           if (linkedError) throw linkedError;
+          if (linkedSubscription.client_id !== clientId) throw new Error("Цей абонемент належить іншій дитині");
+          if (!draft.id && !subscriptionAppliesOn(linkedSubscription, draft.visit_date)) {
+            throw new Error("Абонемент не покриває цю дату. Оберіть звичайний формат або іншу дату.");
+          }
           if (linkedSubscription.plan_type !== plan.key) throw new Error("Тип бронювання не відповідає абонементу");
           bookingAmount = 0;
           if (draft.id) {
@@ -385,6 +387,14 @@ export function BookingDialog({
             bookingAmount = Number(savedBooking.amount);
           }
         } else {
+          const { data: currentPackage, error: currentPackageError } = await supabase.from("client_subscriptions")
+            .select("status,starts_at,expires_at").eq("client_id", clientId).in("status", ["pending", "active"]).maybeSingle();
+          if (currentPackageError) throw currentPackageError;
+          if (currentPackage?.status === "active" &&
+            (!currentPackage.expires_at || new Date(currentPackage.expires_at).getTime() > Date.now()) &&
+            !subscriptionAppliesOn(currentPackage, draft.visit_date)) {
+            throw new Error("Абонемент не покриває цю дату. Оберіть звичайний формат або іншу дату.");
+          }
           const { data: packageId, error: packageError } = await supabase.rpc("prepare_subscription", { p_client_id: clientId, p_plan: plan.key, p_amount: plan.amount });
           if (packageError) throw packageError;
           subscriptionId = packageId;
@@ -450,6 +460,9 @@ export function BookingDialog({
       invalidateSubscriptions(qc);
       qc.invalidateQueries({ queryKey: ["bookings"] });
       qc.invalidateQueries({ queryKey: ["clients"] });
+      qc.invalidateQueries({ queryKey: ["booking-dialog-clients"] });
+      qc.invalidateQueries({ queryKey: ["clients-dashboard"] });
+      qc.invalidateQueries({ queryKey: ["client-attention-labels"] });
       qc.invalidateQueries({ queryKey: ["client-bookings"] });
       qc.invalidateQueries({ queryKey: ["clients-with-stats"] });
       onOpenChange(false);
@@ -482,7 +495,7 @@ export function BookingDialog({
                   ) : null}
                 </span>
               </div>
-              <Button type="button" variant="ghost" size="sm" onClick={clearSelectedClient}>
+              <Button type="button" variant="ghost" size="sm" onClick={clearSelectedClient} disabled={identityLocked}>
                 <X className="mr-1 h-4 w-4" />Змінити
               </Button>
             </div>
@@ -493,10 +506,10 @@ export function BookingDialog({
             </div>
           ) : null}
           <Field label="Ім'я батька/матері *">
-            <Input value={draft.parent_name} onChange={(e) => setDraft({ ...draft, client_id: null, parent_name: e.target.value })} />
+            <Input disabled={identityLocked} value={draft.parent_name} onChange={(e) => setDraft((current) => ({ ...detachClient(current), parent_name: e.target.value }))} />
           </Field>
           <Field label="Ім'я дитини *" className="relative">
-            <Input value={draft.child_name} onChange={(e) => setDraft({ ...draft, client_id: null, child_name: e.target.value })} />
+            <Input disabled={identityLocked} value={draft.child_name} onChange={(e) => setDraft((current) => ({ ...detachClient(current), child_name: e.target.value }))} />
             {clientSuggestions.length > 0 ? (
               <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-md border bg-background p-1 shadow-lg">
                 {clientSuggestions.map((client) => (
@@ -523,7 +536,7 @@ export function BookingDialog({
             ) : null}
           </Field>
           <Field label="Телефон">
-            <Input value={draft.phone} onChange={(e) => setDraft({ ...draft, client_id: null, phone: e.target.value })} onBlur={() => setDraft((current) => ({ ...current, phone: formatPhoneForUkraineInput(current.phone) }))} placeholder="+380671112233" />
+            <Input disabled={identityLocked} value={draft.phone} onChange={(e) => setDraft((current) => ({ ...detachClient(current), phone: e.target.value }))} onBlur={() => setDraft((current) => ({ ...current, phone: formatPhoneForUkraineInput(current.phone) }))} placeholder="+380671112233" />
           </Field>
           <Field label="Звідки заявка">
             <Select value={draft.source} onValueChange={(v) => setDraft({ ...draft, source: v, source_detail: isOtherSource(v) ? draft.source_detail : "" })}>
@@ -557,8 +570,13 @@ export function BookingDialog({
               const subscriptionKey = value.startsWith("subscription:") ? value.slice("subscription:".length) : null;
               const plan = subscriptionKey ? getSubscriptionPlan(subscriptionKey) : null;
               if (plan) {
+                if (openSubscription && !subscriptionAppliesOn(openSubscription, draft.visit_date) &&
+                  (!openSubscription.expires_at || new Date(openSubscription.expires_at).getTime() > Date.now())) {
+                  toast.error("Абонемент не покриває обрану дату");
+                  return;
+                }
                 setIgnoredSubscriptionId(null);
-                setDraft({ ...draft, subscription_plan: plan.key, subscription_id: draft.subscription_id, format: plan.format, amount: String(plan.amount), amount_override: false });
+                setDraft({ ...draft, subscription_plan: plan.key, subscription_id: openSubscription?.plan_type === plan.key && subscriptionAppliesOn(openSubscription, draft.visit_date) ? openSubscription.id : null, format: plan.format, amount: String(plan.amount), amount_override: false });
               } else {
                 setDraft({ ...draft, format: value, subscription_plan: "", subscription_id: null });
               }
@@ -571,7 +589,7 @@ export function BookingDialog({
             </Select>
             {openSubscription && draft.subscription_id === openSubscription.id ? (
               <p className="text-xs text-violet-700">
-                Активний абонемент: {openSubscription.visits_used}/{openSubscription.visits_limit ?? "∞"}. Після завершення буде списано один візит.
+                {openSubscription.status === "pending" ? "Абонемент очікує активації. До активації завершити візит за абонементом не можна." : openSubscription.visits_limit == null ? "Безлімітний абонемент покриває цей візит." : <>Абонемент: {openSubscription.visits_used}/{openSubscription.visits_limit}. Візит буде списано після завершення.</>}
               </p>
             ) : null}
           </Field>
@@ -599,7 +617,7 @@ export function BookingDialog({
             </Field>
           ) : null}
           <Field label="Дата">
-            <Input type="date" value={draft.visit_date} onChange={(e) => setDraft({ ...draft, visit_date: e.target.value })} />
+            <Input type="date" value={draft.visit_date} onChange={(e) => updateVisitDate(e.target.value)} />
           </Field>
           {draft.format !== "other" ? (
             <Field label="Час">

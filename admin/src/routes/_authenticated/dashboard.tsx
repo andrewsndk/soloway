@@ -1,3 +1,4 @@
+import { fetchBookings } from "@/lib/bookings-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -81,17 +82,9 @@ function DashboardPage() {
   const qc = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
   const { data: prepayments = [], isError: prepaymentsError, isPending: prepaymentsLoading } = useQuery({ queryKey: ["subscription-prepayments"], queryFn: fetchPrepayments });
-  const { data: bookings } = useQuery({
+  const { data: bookings, isError: bookingsError, isPending: bookingsLoading } = useQuery({
     queryKey: ["bookings"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("bookings")
-        .select("*")
-        .order("visit_date", { ascending: false })
-        .order("visit_time", { ascending: false });
-      if (error) throw error;
-      return data ?? [];
-    },
+    queryFn: fetchBookings,
   });
   const { data: clients } = useQuery({
     queryKey: ["clients-dashboard"],
@@ -450,8 +443,8 @@ function DashboardPage() {
   };
 
   const downloadStatsPdf = async () => {
-    if (prepaymentsError || prepaymentsLoading) {
-      toast.error("Передоплати ще не завантажені. Повторіть формування звіту.");
+    if (prepaymentsError || prepaymentsLoading || bookingsError || bookingsLoading) {
+      toast.error("Не всі бронювання або оплати завантажено. Повторіть формування звіту.");
       return;
     }
     const expenses = statsPdfExpenses
@@ -489,6 +482,7 @@ function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      {bookingsError && <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">Не вдалося завантажити всі бронювання. Статистика неповна.</p>}
       {(prepaymentsError || prepaymentsLoading) && <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">{prepaymentsError ? "Не вдалося завантажити передоплати. Фінансові підсумки неповні — оновіть сторінку." : "Завантаження передоплат: фінансові підсумки уточнюються…"}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

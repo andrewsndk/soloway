@@ -127,11 +127,11 @@ function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Бекап бази</CardTitle>
+          <CardTitle>Частковий експорт даних</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="text-sm text-muted-foreground">
-            Експортує клієнтів, бронювання, інструкції, історію дій і налаштування.
+            Це не повний бекап: абонементи, їхні оплати, облікові записи та завантажені файли не включено.
           </div>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -186,7 +186,7 @@ function SettingsPage() {
             {accountingExportMut.isPending ? "Створення..." : "Експорт CSV"}
           </Button>
           <p className="text-sm text-muted-foreground md:col-span-3">
-            CSV містить бронювання за обраний період, статус оплати, суму, джерело, послуги та підсумки по оплаті.
+            CSV містить бронювання та оплати абонементів за обраний період і підсумки за способом оплати.
           </p>
         </CardContent>
       </Card>
