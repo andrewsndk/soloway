@@ -1,4 +1,10 @@
-import { businessDate } from "./business-calendar.ts";
+const subscriptionDateFormatter = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+function subscriptionDate(iso: string) {
+  return subscriptionDateFormatter.format(new Date(iso));
+}
 
 export function isOtherSource(value?: string | null) {
   return /^інше\s*(?::|$)/i.test(value?.trim() ?? "");
@@ -17,8 +23,8 @@ export function subscriptionAppliesOn(
 ) {
   if (subscription.status === "pending") return true;
   return subscription.status === "active" && Boolean(visitDate && subscription.starts_at) &&
-    visitDate >= businessDate(subscription.starts_at!) &&
-    (!subscription.expires_at || visitDate < businessDate(subscription.expires_at));
+    visitDate >= subscriptionDate(subscription.starts_at!) &&
+    (!subscription.expires_at || visitDate < subscriptionDate(subscription.expires_at));
 }
 
 export const clearedBookingSubscription = {

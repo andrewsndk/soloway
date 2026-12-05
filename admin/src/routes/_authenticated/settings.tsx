@@ -1,4 +1,3 @@
-import { businessDate } from "@/lib/business-calendar";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { canSeeFinance } from '@/lib/finance-access';
 import { useEffect, useState } from "react";
@@ -202,11 +201,13 @@ function SettingsPage() {
 }
 
 function today() {
-  return businessDate();
+  return new Date().toISOString().slice(0, 10);
 }
 
 function startOfCurrentMonth() {
-  return businessDate().slice(0, 8) + "01";
+  const date = new Date();
+  date.setDate(1);
+  return date.toISOString().slice(0, 10);
 }
 
 function Tariff({ label, value, onChange }: { label: string; value: number; onChange: (v: string) => void }) {

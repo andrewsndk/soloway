@@ -1,4 +1,3 @@
-import { businessDate, businessTime } from "@/lib/business-calendar";
 import { fetchBookings } from "@/lib/bookings-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -528,11 +527,19 @@ type BookingRow = {
 };
 
 function currentTimeValue() {
-  return businessTime()!;
+  const date = new Date();
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
 }
 
 function timeValueFromDateTime(value?: string | null) {
-  return value ? businessTime(value) : null;
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours}:${minutes}`;
 }
 
 function BookingListRow({
@@ -929,8 +936,8 @@ function CalendarView({
   onSelect: (b: BookingRow) => void;
   formatLabelFn: (key: string) => string;
 }) {
-  const todayStr = businessDate();
-  const [cursor, setCursor] = useState(() => new Date(`${todayStr.slice(0, 7)}-01T12:00:00`));
+  const today = new Date();
+  const [cursor, setCursor] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
 
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
@@ -960,6 +967,7 @@ function CalendarView({
   while (cells.length % 7 !== 0) cells.push(null);
 
   const weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"];
+  const todayStr = new Date().toISOString().slice(0, 10);
 
   const childPalette = [
     "bg-[hsl(210_85%_90%)] text-[hsl(210_60%_25%)] hover:bg-[hsl(210_85%_85%)]",
@@ -989,7 +997,8 @@ function CalendarView({
           <div className="text-lg font-semibold capitalize">{monthLabel}</div>
           <div className="flex gap-2">
             <Button variant="ghost" size="sm" onClick={() => {
-              setCursor(new Date(`${businessDate().slice(0, 7)}-01T12:00:00`));
+              const t = new Date();
+              setCursor(new Date(t.getFullYear(), t.getMonth(), 1));
             }}>Сьогодні</Button>
             <Button variant="outline" size="icon" onClick={() => setCursor(new Date(year, month + 1, 1))}>
               <ChevronRight className="h-4 w-4" />

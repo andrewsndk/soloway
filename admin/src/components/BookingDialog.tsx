@@ -1,4 +1,3 @@
-import { businessDate } from "@/lib/business-calendar";
 import { clearedBookingSubscription, isOtherSource, splitBookingSource, subscriptionAppliesOn } from "@/lib/booking-draft";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -117,7 +116,7 @@ const emptyDraft = (): BookingDraft => ({
   format: "hour_3",
   hours: "",
   custom_end_time: "13:00",
-  visit_date: businessDate(),
+  visit_date: new Date().toISOString().slice(0, 10),
   visit_time: "10:00",
   source: "Instagram",
   source_detail: "",

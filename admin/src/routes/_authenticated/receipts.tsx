@@ -1,4 +1,3 @@
-import { businessDate } from "@/lib/business-calendar";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -262,7 +261,7 @@ async function openReceipt(receipt: ReceiptRow) {
 }
 
 function today() {
-  return businessDate();
+  return new Date().toISOString().slice(0, 10);
 }
 
 function safeFileName(value: string) {
