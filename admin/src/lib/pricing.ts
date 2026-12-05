@@ -1,3 +1,4 @@
+import { BUSINESS_TIME_ZONE, businessDateTime } from "./business-calendar.ts";
 import type { AppSettings } from "./settings";
 import { canSeeFinance, canSeeVisitAmounts } from './finance-access.ts';
 
@@ -40,9 +41,7 @@ export function actualStayMinutes(checkInAt?: string | null, checkOutAt?: string
 export function bookingStartDateTime(visitDate?: string | null, visitTime?: string | null): string | null {
   if (!visitDate) return null;
   const time = visitTime ? visitTime.slice(0, 5) : "00:00";
-  const date = new Date(`${visitDate}T${time}:00`);
-  if (isNaN(date.getTime())) return null;
-  return date.toISOString();
+  return businessDateTime(visitDate, time);
 }
 
 export function formatDuration(minutes: number | null | undefined): string {
@@ -104,7 +103,7 @@ export function formatDate(d: string | null | undefined): string {
   if (!d) return "—";
   const date = new Date(d);
   if (isNaN(date.getTime())) return d;
-  return date.toLocaleDateString("uk-UA");
+  return date.toLocaleDateString("uk-UA", { timeZone: BUSINESS_TIME_ZONE });
 }
 
 export function formatTime(t: string | null | undefined): string {
@@ -117,6 +116,7 @@ export function formatDateTime(t: string | null | undefined): string {
   const date = new Date(t);
   if (isNaN(date.getTime())) return t;
   return date.toLocaleString("uk-UA", {
+    timeZone: BUSINESS_TIME_ZONE,
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",

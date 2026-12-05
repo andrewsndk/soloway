@@ -1,3 +1,5 @@
+import { businessDate, businessTime } from "@/lib/business-calendar";
+import { fetchBookings } from "@/lib/bookings-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -66,17 +68,9 @@ function BookingsPage() {
   const qc = useQueryClient();
   const search = Route.useSearch();
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
-  const { data: bookings } = useQuery({
+  const { data: bookings, isError: historyError } = useQuery({
     queryKey: ["bookings"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("bookings")
-        .select("*")
-        .order("visit_date", { ascending: false })
-        .order("visit_time", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
+    queryFn: fetchBookings,
   });
   const { data: clientLabels } = useQuery({
     queryKey: ["client-attention-labels"],
@@ -352,13 +346,14 @@ function BookingsPage() {
           <p className="text-sm text-muted-foreground">Усі візити дітей у вашому просторі</p>
         </div>
         <div className="flex gap-2">
-          {canSeeFinance() && <Button variant="outline" onClick={exportCSV}><Download className="mr-1 h-4 w-4" />Експорт CSV</Button>}
+          {canSeeFinance() && <Button variant="outline" onClick={exportCSV} disabled={historyError || !bookings}><Download className="mr-1 h-4 w-4" />Експорт CSV</Button>}
           <Button onClick={() => { setEditing(undefined as never); setOpen(true); }}>
             <Plus className="mr-1 h-4 w-4" />Додати
           </Button>
         </div>
       </div>
 
+      {historyError && <p role="alert" className="text-sm text-destructive">Не вдалося завантажити всі бронювання. Оновіть сторінку.</p>}
       <Tabs defaultValue="list">
         <TabsList>
           <TabsTrigger value="list">Список</TabsTrigger>
@@ -533,19 +528,11 @@ type BookingRow = {
 };
 
 function currentTimeValue() {
-  const date = new Date();
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
+  return businessTime()!;
 }
 
 function timeValueFromDateTime(value?: string | null) {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
+  return value ? businessTime(value) : null;
 }
 
 function BookingListRow({
@@ -942,8 +929,8 @@ function CalendarView({
   onSelect: (b: BookingRow) => void;
   formatLabelFn: (key: string) => string;
 }) {
-  const today = new Date();
-  const [cursor, setCursor] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+  const todayStr = businessDate();
+  const [cursor, setCursor] = useState(() => new Date(`${todayStr.slice(0, 7)}-01T12:00:00`));
 
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
@@ -973,7 +960,6 @@ function CalendarView({
   while (cells.length % 7 !== 0) cells.push(null);
 
   const weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"];
-  const todayStr = new Date().toISOString().slice(0, 10);
 
   const childPalette = [
     "bg-[hsl(210_85%_90%)] text-[hsl(210_60%_25%)] hover:bg-[hsl(210_85%_85%)]",
@@ -1003,8 +989,7 @@ function CalendarView({
           <div className="text-lg font-semibold capitalize">{monthLabel}</div>
           <div className="flex gap-2">
             <Button variant="ghost" size="sm" onClick={() => {
-              const t = new Date();
-              setCursor(new Date(t.getFullYear(), t.getMonth(), 1));
+              setCursor(new Date(`${businessDate().slice(0, 7)}-01T12:00:00`));
             }}>Сьогодні</Button>
             <Button variant="outline" size="icon" onClick={() => setCursor(new Date(year, month + 1, 1))}>
               <ChevronRight className="h-4 w-4" />

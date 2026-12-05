@@ -1,3 +1,5 @@
+import { fetchAllRows } from "./all-rows";
+import { addPrepayments, fetchPrepaymentsForPeriod } from "./prepayments";
 import { supabase } from "@/integrations/supabase/client";
 import { requireFinanceAccess } from './finance-access';
 import type { Json, Tables } from "@/integrations/supabase/types";
@@ -128,7 +130,9 @@ export async function downloadDatabaseBackupSql(): Promise<BackupCounts> {
   const sql = [
     "-- Soloway CRM Supabase backup",
     `-- Created at: ${new Date().toISOString()}`,
-    "-- Restore in Supabase SQL Editor after the project schema/migrations are applied.",
+    "-- Partial application export, not a full database backup.",
+    "-- Excludes subscriptions and their payments, expense records, Auth and uploaded files.",
+    "-- Restore only in a compatible test database before using on a live system.",
     "",
     "begin;",
     "",
@@ -155,17 +159,14 @@ export async function downloadAccountantPeriodCsv({
   if (!dateFrom || !dateTo) throw new Error("Оберіть дату початку і дату завершення періоду");
   if (dateFrom > dateTo) throw new Error("Дата початку не може бути пізніше дати завершення");
 
-  const [{ data: bookings, error }, settings] = await Promise.all([
-    supabase
-      .from("bookings")
-      .select("*")
-      .gte("visit_date", dateFrom)
-      .lte("visit_date", dateTo)
-      .order("visit_date", { ascending: true })
-      .order("visit_time", { ascending: true }),
+  requireFinanceAccess();
+  const [bookings, settings, prepayments] = await Promise.all([
+    fetchAllRows((from, to) => supabase.from("bookings").select("*")
+      .gte("visit_date", dateFrom).lte("visit_date", dateTo)
+      .order("visit_date").order("visit_time").order("id").range(from, to)),
     fetchBackupSettings(),
+    fetchPrepaymentsForPeriod(dateFrom, dateTo),
   ]);
-  if (error) throw error;
 
   const rows = (bookings ?? []).map((booking) => ({
     date: formatCsvDate(booking.visit_date),
@@ -195,9 +196,11 @@ export async function downloadAccountantPeriodCsv({
   );
   const noShowPaidRows = paidRows.filter((row) => row.status === "Не прийшли");
   const completedRows = rows.filter((row) => row.status === "Завершено");
-  const total = sum(paidRows.map((row) => row.amount));
-  const paidCash = sum(paidRows.filter((row) => row.payment_status === "оплачено готівкою").map((row) => row.amount));
-  const paidCard = sum(paidRows.filter((row) => row.payment_status === "оплачено карткою").map((row) => row.amount));
+  const { received: total, cash: paidCash, card: paidCard, prepaid } = addPrepayments({
+    received: sum(paidRows.map((row) => row.amount)),
+    cash: sum(paidRows.filter((row) => row.payment_status === "оплачено готівкою").map((row) => row.amount)),
+    card: sum(paidRows.filter((row) => row.payment_status === "оплачено карткою").map((row) => row.amount)),
+  }, prepayments);
   const unpaid = sum(expectedRows.map((row) => row.amount));
   const noShowPaid = sum(noShowPaidRows.map((row) => row.amount));
   const cancelled = sum(rows.filter((row) => row.status === "Скасовано").map((row) => row.amount));
@@ -250,9 +253,16 @@ export async function downloadAccountantPeriodCsv({
       ["Отримано оплат", total],
       ["Оплачено готівкою", paidCash],
       ["Оплачено карткою", paidCard],
+      ["З них оплати абонементів", prepaid],
       ["Очікується оплата", unpaid],
       ["Оплачено, але не прийшли на суму", noShowPaid],
       ["Скасовано на суму", cancelled],
+      [],
+      ["Оплати абонементів: дата платежу", "Номер", "Спосіб", "Сума"],
+      ...prepayments.map((receipt) => [
+        formatCsvDate(receipt.payment_date), receipt.reference,
+        receipt.payment_method === "card" ? "картка" : "готівка", receipt.amount,
+      ]),
     ],
     { delimiter: ";", excelSep: true },
   );
@@ -266,27 +276,15 @@ function isPaid(status: string) {
 }
 
 async function fetchBackupData(): Promise<BackupData> {
+  requireFinanceAccess();
   const [clients, bookings, expenseReceipts, auditLogs, appSettings] = await Promise.all([
-    supabase.from("clients").select("*").order("created_at", { ascending: true }),
-    supabase.from("bookings").select("*").order("visit_date", { ascending: true }).order("visit_time", { ascending: true }),
-    supabase.from("expense_receipts").select("*").order("receipt_date", { ascending: true }).order("created_at", { ascending: true }),
-    supabase.from("audit_logs").select("*").order("created_at", { ascending: true }),
-    supabase.from("app_settings").select("*").order("id", { ascending: true }),
+    fetchAllRows((from, to) => supabase.from("clients").select("*").order("created_at").order("id").range(from, to)),
+    fetchAllRows((from, to) => supabase.from("bookings").select("*").order("visit_date").order("visit_time").order("id").range(from, to)),
+    fetchAllRows((from, to) => supabase.from("expense_receipts").select("*").order("receipt_date").order("created_at").order("id").range(from, to)),
+    fetchAllRows((from, to) => supabase.from("audit_logs").select("*").order("created_at").order("id").range(from, to)),
+    fetchAllRows((from, to) => supabase.from("app_settings").select("*").order("id").range(from, to)),
   ]);
-
-  if (clients.error) throw clients.error;
-  if (bookings.error) throw bookings.error;
-  if (expenseReceipts.error) throw expenseReceipts.error;
-  if (auditLogs.error) throw auditLogs.error;
-  if (appSettings.error) throw appSettings.error;
-
-  return {
-    clients: clients.data ?? [],
-    bookings: bookings.data ?? [],
-    expense_receipts: expenseReceipts.data ?? [],
-    audit_logs: auditLogs.data ?? [],
-    app_settings: appSettings.data ?? [],
-  };
+  return { clients, bookings, expense_receipts: expenseReceipts, audit_logs: auditLogs, app_settings: appSettings };
 }
 
 function tableInsertSql<T extends Record<string, unknown>>(

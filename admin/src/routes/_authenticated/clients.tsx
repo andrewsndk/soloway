@@ -1,3 +1,4 @@
+import { fetchAllRows } from "@/lib/all-rows";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,17 +34,16 @@ function ClientsPage() {
   const [q, setQ] = useState("");
   const [clientDialogId, setClientDialogId] = useState<string | null>(null);
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
-  const { data } = useQuery({
+  const { data, isError: historyError } = useQuery({
     queryKey: ["clients-with-stats"],
     queryFn: async () => {
-      const [{ data: clients, error: e1 }, { data: bookings, error: e2 }, { data: subscriptions, error: e3 }, { data: receipts, error: e4 }] = await Promise.all([
+      const [{ data: clients, error: e1 }, bookings, { data: subscriptions, error: e3 }, { data: receipts, error: e4 }] = await Promise.all([
         supabase.from("clients").select("*").order("created_at", { ascending: false }),
-        supabase.from("bookings").select("client_id,visit_date,visit_time,amount,status,payment_status,lunch_status"),
+        fetchAllRows((from, to) => supabase.from("bookings").select("client_id,visit_date,visit_time,amount,status,payment_status,lunch_status").order("id").range(from, to)),
         supabase.from("client_subscriptions").select("client_id,plan_type,status,visits_used,visits_limit,expires_at,created_at").in("status", ["pending", "active"]).order("created_at", { ascending: false }),
         supabase.from("subscription_prepayments").select("client_id,amount"),
       ]);
       if (e1) throw e1;
-      if (e2) throw e2;
       if (e3) throw e3;
       if (e4) throw e4;
       const subscriptionByClient = new Map<string, (typeof subscriptions)[number]>();
@@ -147,9 +147,10 @@ function ClientsPage() {
             )}
           </p>
         </div>
-        {canSeeFinance() && <Button variant="outline" onClick={exportCSV}><Download className="mr-1 h-4 w-4" />Експорт CSV</Button>}
+        {canSeeFinance() && <Button variant="outline" onClick={exportCSV} disabled={historyError || !data}><Download className="mr-1 h-4 w-4" />Експорт CSV</Button>}
       </div>
 
+      {historyError && <p role="alert" className="text-sm text-destructive">Не вдалося завантажити клієнтів та їхню історію. Оновіть сторінку.</p>}
       <Card>
         <CardContent className="p-4">
           <Input placeholder="Пошук за іменем дитини, батьків або телефоном…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -172,7 +173,7 @@ function ClientsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filtered.length === 0 && (
+              {!historyError && data && filtered.length === 0 && (
                 <TableRow><TableCell colSpan={8} className="py-6 text-center text-muted-foreground">Клієнтів не знайдено</TableCell></TableRow>
               )}
               {filtered.map((c) => (

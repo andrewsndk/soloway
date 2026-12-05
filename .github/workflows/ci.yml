@@ -51,7 +51,7 @@ jobs:
 
       - name: Test admin payment calculations
         working-directory: admin
-        run: node --experimental-strip-types --test src/lib/pricing.test.mjs src/lib/subscription-payment.test.mjs
+        run: node --experimental-strip-types --test src/lib/pricing.test.mjs src/lib/subscription-payment.test.mjs src/lib/admin-regressions.test.mjs src/lib/prepayments.test.mjs src/lib/subscriptions.test.mjs
 
       - name: Build admin
         working-directory: admin

@@ -1,3 +1,5 @@
+import { businessDate, businessTime, addCalendarDays as addDays, startOfBusinessWeek as startOfCalendarWeek, endOfBusinessMonth as endOfCalendarMonth } from "@/lib/business-calendar";
+import { fetchBookings } from "@/lib/bookings-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -81,17 +83,9 @@ function DashboardPage() {
   const qc = useQueryClient();
   const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: fetchSettings });
   const { data: prepayments = [], isError: prepaymentsError, isPending: prepaymentsLoading } = useQuery({ queryKey: ["subscription-prepayments"], queryFn: fetchPrepayments });
-  const { data: bookings } = useQuery({
+  const { data: bookings, isError: bookingsError, isPending: bookingsLoading } = useQuery({
     queryKey: ["bookings"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("bookings")
-        .select("*")
-        .order("visit_date", { ascending: false })
-        .order("visit_time", { ascending: false });
-      if (error) throw error;
-      return data ?? [];
-    },
+    queryFn: fetchBookings,
   });
   const { data: clients } = useQuery({
     queryKey: ["clients-dashboard"],
@@ -138,12 +132,12 @@ function DashboardPage() {
   const [completionLunchStatus, setCompletionLunchStatus] = useState<LunchStatus | "">("");
   const [timeDialog, setTimeDialog] = useState<{ booking: BookingRow; mode: "check-in" | "check-out"; defaultTime: string } | null>(null);
   const [statsRangeMode, setStatsRangeMode] = useState<StatsRangeMode>("week");
-  const [customStatsFrom, setCustomStatsFrom] = useState(() => localDate());
-  const [customStatsTo, setCustomStatsTo] = useState(() => localDate());
+  const [customStatsFrom, setCustomStatsFrom] = useState(() => businessDate());
+  const [customStatsTo, setCustomStatsTo] = useState(() => businessDate());
   const [statsPdfOpen, setStatsPdfOpen] = useState(false);
   const [statsPdfExpenses, setStatsPdfExpenses] = useState<ReportExpenseDraft[]>(() => [createExpenseDraft()]);
 
-  const today = localDate();
+  const today = businessDate();
   const tomorrow = addDays(today, 1);
   const weekStart = startOfCalendarWeek(today);
   const weekEnd = addDays(weekStart, 6);
@@ -450,8 +444,8 @@ function DashboardPage() {
   };
 
   const downloadStatsPdf = async () => {
-    if (prepaymentsError || prepaymentsLoading) {
-      toast.error("Передоплати ще не завантажені. Повторіть формування звіту.");
+    if (prepaymentsError || prepaymentsLoading || bookingsError || bookingsLoading) {
+      toast.error("Не всі бронювання або оплати завантажено. Повторіть формування звіту.");
       return;
     }
     const expenses = statsPdfExpenses
@@ -489,6 +483,7 @@ function DashboardPage() {
 
   return (
     <div className="space-y-5">
+      {bookingsError && <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">Не вдалося завантажити всі бронювання. Статистика неповна.</p>}
       {(prepaymentsError || prepaymentsLoading) && <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">{prepaymentsError ? "Не вдалося завантажити передоплати. Фінансові підсумки неповні — оновіть сторінку." : "Завантаження передоплат: фінансові підсумки уточнюються…"}</p>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -901,10 +896,7 @@ type BookingRow = {
 };
 
 function currentTimeValue() {
-  const date = new Date();
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
+  return businessTime()!;
 }
 
 function StatsPdfDialog({
@@ -1017,12 +1009,7 @@ function StatsPdfDialog({
 }
 
 function timeValueFromDateTime(value?: string | null) {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
-  return `${hours}:${minutes}`;
+  return value ? businessTime(value) : null;
 }
 
 function BookingWorkRow({
@@ -1444,31 +1431,6 @@ function sum(values: number[]) {
 
 function byDateTimeAsc(a: BookingRow, b: BookingRow) {
   return `${a.visit_date} ${a.visit_time ?? ""}`.localeCompare(`${b.visit_date} ${b.visit_time ?? ""}`);
-}
-
-function localDate(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function addDays(dateString: string, days: number) {
-  const date = new Date(`${dateString}T00:00:00`);
-  date.setDate(date.getDate() + days);
-  return localDate(date);
-}
-
-function startOfCalendarWeek(dateString: string) {
-  const date = new Date(`${dateString}T00:00:00`);
-  const mondayOffset = (date.getDay() + 6) % 7;
-  date.setDate(date.getDate() - mondayOffset);
-  return localDate(date);
-}
-
-function endOfCalendarMonth(dateString: string) {
-  const [year, month] = dateString.split("-").map(Number);
-  return localDate(new Date(year, month, 0));
 }
 
 function getStatsRange(
