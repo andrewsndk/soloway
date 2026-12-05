@@ -428,7 +428,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      prepare_subscription: { Args: { p_client_id: string; p_plan: string; p_amount: number }; Returns: string }
+      record_next_subscription_payment: { Args: { p_client_id: string; p_plan: string; p_amount: number; p_method: string; p_paid_on: string; p_reference: string }; Returns: string }
+      record_subscription_payment: { Args: { p_subscription_id: string; p_amount: number; p_method: string; p_paid_on: string }; Returns: string }
+      activate_subscription: { Args: { p_subscription_id: string; p_starts_on: string }; Returns: string }
     }
     Enums: {
       [_ in never]: never

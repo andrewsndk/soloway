@@ -35,8 +35,7 @@ import { Banknote, CircleAlert, CreditCard, X } from "lucide-react";
 import { toast } from "sonner";
 import { LunchStatusSelect } from "@/components/LunchStatus";
 import type { LunchStatus } from "@/lib/lunch";
-import { getSubscriptionPlan, SUBSCRIPTION_PLANS, subscriptionStartFromBookingDate, type SubscriptionPlan } from "@/lib/subscriptions";
-import { subscriptionBookingAmount } from "@/lib/subscription-payment";
+import { getSubscriptionPlan, SUBSCRIPTION_PLANS, type SubscriptionPlan } from "@/lib/subscriptions";
 
 const visibleBookingFormats = (settings: AppSettings) => settings.formats;
 
@@ -179,7 +178,7 @@ export function BookingDialog({
     queryFn: async () => {
       const { data, error } = await supabase
         .from("client_subscriptions")
-        .select("id,plan_type,status,visits_used,visits_limit,expires_at")
+        .select("id,plan_type,status,visits_used,visits_limit,starts_at,expires_at")
         .eq("client_id", draft.client_id!)
         .in("status", ["pending", "active"])
         .maybeSingle();
@@ -202,6 +201,11 @@ export function BookingDialog({
 
   useEffect(() => {
     if (!open || draft.id || draft.subscription_id || !openSubscription || ignoredSubscriptionId === openSubscription.id) return;
+    if (openSubscription.status === "active" && draft.visit_date) {
+      const toKyivDate = (iso: string) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+      if ((openSubscription.starts_at && draft.visit_date < toKyivDate(openSubscription.starts_at)) ||
+          (openSubscription.expires_at && draft.visit_date >= toKyivDate(openSubscription.expires_at))) return;
+    }
     const plan = getSubscriptionPlan(openSubscription.plan_type);
     if (!plan) return;
     setDraft((current) => ({
@@ -212,7 +216,7 @@ export function BookingDialog({
       amount: "0",
       amount_override: false,
     }));
-  }, [draft.id, draft.subscription_id, ignoredSubscriptionId, open, openSubscription]);
+  }, [draft.id, draft.subscription_id, draft.visit_date, ignoredSubscriptionId, open, openSubscription]);
 
   const customDurationHours = useMemo(
     () => durationHoursFromTimes(draft.visit_time, draft.custom_end_time),
@@ -351,8 +355,8 @@ export function BookingDialog({
       }
 
       let subscriptionId = draft.subscription_id ?? null;
-      let createdSubscriptionId: string | null = null;
       let bookingFormat = draft.format;
+      let bookingPaymentStatus = draft.subscription_plan ? "не оплачено" : draft.payment_status;
       let bookingAmount = !draft.id && !draft.amount_override && !draft.subscription_plan
         ? computedAmount
         : Number(draft.amount) || 0;
@@ -372,43 +376,23 @@ export function BookingDialog({
           if (draft.id) {
             const { data: savedBooking, error: savedError } = await supabase
               .from("bookings")
-              .select("amount,subscription_id")
+              .select("amount,subscription_id,payment_status")
               .eq("id", draft.id)
               .single();
             if (savedError) throw savedError;
             if (savedBooking.subscription_id !== subscriptionId) throw new Error("Бронювання змінилося. Відкрийте його повторно.");
-            bookingAmount = subscriptionBookingAmount(Number(savedBooking.amount), Number(draft.amount), draft.amount_override);
+            bookingPaymentStatus = savedBooking.payment_status;
+            bookingAmount = Number(savedBooking.amount);
           }
         } else {
-          bookingAmount = plan.amount;
-          const { data: existing, error: existingError } = await supabase
-            .from("client_subscriptions")
-            .select("id,plan_type")
-            .eq("client_id", clientId)
-            .in("status", ["pending", "active"])
-            .maybeSingle();
-          if (existingError) throw existingError;
-          if (existing) {
-            if (existing.plan_type !== plan.key) throw new Error("У дитини вже є інший активний абонемент");
-            subscriptionId = existing.id;
-            bookingAmount = 0;
-          } else {
-            const { data: createdSubscription, error: subscriptionError } = await supabase
-              .from("client_subscriptions")
-              .insert({ client_id: clientId, plan_type: plan.key, visits_limit: plan.visitsLimit, amount: plan.amount, starts_at: subscriptionStartFromBookingDate(draft.visit_date) })
-              .select("id,amount,paid_at")
-              .single();
-            if (subscriptionError) throw subscriptionError;
-            subscriptionId = createdSubscription.id;
-            createdSubscriptionId = createdSubscription.id;
-            // An AFTER INSERT trigger may attach an earlier advance to this package.
-            const { data: prepared, error: preparedError } = await supabase.from("client_subscriptions").select("amount,paid_at").eq("id", subscriptionId).single();
-            if (preparedError) throw preparedError;
-            bookingAmount = prepared.paid_at ? 0 : Number(prepared.amount);
-          }
+          const { data: packageId, error: packageError } = await supabase.rpc("prepare_subscription", { p_client_id: clientId, p_plan: plan.key, p_amount: plan.amount });
+          if (packageError) throw packageError;
+          subscriptionId = packageId;
+          // The database anchors the first unpaid charge, or applies an earlier receipt.
+          bookingAmount = 0;
         }
       }
-      const nextStatus = statusAfterPaymentChange(draft.status, draft.payment_status);
+      const nextStatus = statusAfterPaymentChange(draft.status, bookingPaymentStatus);
       const source = isOtherSource(draft.source)
         ? `${draft.source}: ${draft.source_detail.trim()}`
         : draft.source;
@@ -426,7 +410,7 @@ export function BookingDialog({
         extra_services: draft.extra_services,
         amount: bookingAmount,
         amount_override: draft.amount_override,
-        payment_status: draft.payment_status,
+        payment_status: bookingPaymentStatus,
         parent_comment: draft.parent_comment || null,
         teacher_comment: draft.teacher_comment || null,
         status: nextStatus,
@@ -435,41 +419,30 @@ export function BookingDialog({
         subscription_plan: draft.subscription_plan || null,
       };
 
-      try {
-        if (draft.id) {
-          const { data: before } = await supabase.from("bookings").select("*").eq("id", draft.id).maybeSingle();
-          const { data: updated, error } = await supabase.from("bookings").update(payload).eq("id", draft.id).select("*").single();
-          if (error) throw error;
-          await logActionQuietly({
-            action: "update",
-            entityType: "booking",
-            entityId: draft.id,
-            entityLabel: `${child} · ${draft.visit_date}`,
-            summary: `Оновлено бронювання для ${child} на ${draft.visit_date}`,
-            before: before ? compactDiff(before, updated) : null,
-            after: updated,
-          });
-        } else {
-          const { data: created, error } = await supabase.from("bookings").insert(payload).select("*").single();
-          if (error) throw error;
-          await logActionQuietly({
-            action: "create",
-            entityType: "booking",
-            entityId: created.id,
-            entityLabel: `${child} · ${draft.visit_date}`,
-            summary: `Створено бронювання для ${child} на ${draft.visit_date}`,
-            after: created,
-          });
-        }
-      } catch (error) {
-        if (createdSubscriptionId) {
-          await supabase
-            .from("client_subscriptions")
-            .delete()
-            .eq("id", createdSubscriptionId)
-            .eq("status", "pending");
-        }
-        throw error;
+      if (draft.id) {
+        const { data: before } = await supabase.from("bookings").select("*").eq("id", draft.id).maybeSingle();
+        const { data: updated, error } = await supabase.from("bookings").update(payload).eq("id", draft.id).select("*").single();
+        if (error) throw error;
+        await logActionQuietly({
+          action: "update",
+          entityType: "booking",
+          entityId: draft.id,
+          entityLabel: `${child} · ${draft.visit_date}`,
+          summary: `Оновлено бронювання для ${child} на ${draft.visit_date}`,
+          before: before ? compactDiff(before, updated) : null,
+          after: updated,
+        });
+      } else {
+        const { data: created, error } = await supabase.from("bookings").insert(payload).select("*").single();
+        if (error) throw error;
+        await logActionQuietly({
+          action: "create",
+          entityType: "booking",
+          entityId: created.id,
+          entityLabel: `${child} · ${draft.visit_date}`,
+          summary: `Створено бронювання для ${child} на ${draft.visit_date}`,
+          after: created,
+        });
       }
     },
     onSuccess: () => {
@@ -650,6 +623,7 @@ export function BookingDialog({
           {draft.status === "Завершено" ? (
             <LunchStatusSelect value={draft.lunch_status} onChange={(lunch_status) => setDraft({ ...draft, lunch_status })} />
           ) : null}
+          {draft.subscription_plan ? <p className="md:col-span-2 text-sm text-muted-foreground">Оплату та дату початку пакета налаштовуйте в картці абонемента. Візит списується після завершення.</p> : <>
           <Field label={`Сума чеку, ₴ ${draft.amount_override ? "(вручну)" : "(авто)"}`}>
             <div className="flex items-center gap-2">
               <Input
@@ -689,6 +663,7 @@ export function BookingDialog({
               </SelectContent>
             </Select>
           </Field>
+          </>}
 
           <div className="md:col-span-2">
             <Label className="mb-2 block">Додаткові послуги</Label>

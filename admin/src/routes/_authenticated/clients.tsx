@@ -36,14 +36,16 @@ function ClientsPage() {
   const { data } = useQuery({
     queryKey: ["clients-with-stats"],
     queryFn: async () => {
-      const [{ data: clients, error: e1 }, { data: bookings, error: e2 }, { data: subscriptions, error: e3 }] = await Promise.all([
+      const [{ data: clients, error: e1 }, { data: bookings, error: e2 }, { data: subscriptions, error: e3 }, { data: receipts, error: e4 }] = await Promise.all([
         supabase.from("clients").select("*").order("created_at", { ascending: false }),
         supabase.from("bookings").select("client_id,visit_date,visit_time,amount,status,payment_status,lunch_status"),
         supabase.from("client_subscriptions").select("client_id,plan_type,status,visits_used,visits_limit,expires_at,created_at").in("status", ["pending", "active"]).order("created_at", { ascending: false }),
+        supabase.from("subscription_prepayments").select("client_id,amount"),
       ]);
       if (e1) throw e1;
       if (e2) throw e2;
       if (e3) throw e3;
+      if (e4) throw e4;
       const subscriptionByClient = new Map<string, (typeof subscriptions)[number]>();
       (subscriptions ?? []).forEach((subscription) => {
         if (!subscriptionByClient.has(subscription.client_id)) subscriptionByClient.set(subscription.client_id, subscription);
@@ -67,6 +69,11 @@ function ClientsPage() {
           }
         }
         byClient.set(b.client_id, cur);
+      });
+      (receipts ?? []).forEach((receipt) => {
+        const cur = byClient.get(receipt.client_id) ?? { count: 0, total: 0 };
+        cur.total += Number(receipt.amount);
+        byClient.set(receipt.client_id, cur);
       });
       return (clients ?? []).map((c) => ({ ...c, stats: byClient.get(c.id) ?? { count: 0, total: 0 }, subscription: subscriptionByClient.get(c.id) ?? null }));
     },

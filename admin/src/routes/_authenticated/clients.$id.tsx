@@ -67,6 +67,16 @@ function ClientPage() {
     },
   });
 
+  const { data: subscriptionReceipts, isError: receiptsUnavailable } = useQuery({
+    queryKey: ["client-subscription-receipts", id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("subscription_prepayments").select("amount").eq("client_id", id);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const subscriptionTotal = (subscriptionReceipts ?? []).reduce((sum, receipt) => sum + Number(receipt.amount), 0);
+
   const [form, setForm] = useState({
     parent_name: "", child_name: "", phone: "", who_can_pickup: "",
     child_birthdate: "", parent_questionnaire: "", admin_comment: "", teacher_comment: "", attention_label: "",
@@ -219,7 +229,7 @@ function ClientPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
         <Stat label="Відвідувань" value={stats.count} />
-        <Stat label="Витрачено" value={formatUAH(stats.total)} />
+        <Stat label="Витрачено" value={receiptsUnavailable || !subscriptionReceipts ? "—" : formatUAH(stats.total + subscriptionTotal)} />
         <Stat label="Перший візит" value={stats.first ? formatDate(stats.first) : "—"} />
         <Stat label="Останній візит" value={stats.last ? formatDate(stats.last) : "—"} />
       </div>
