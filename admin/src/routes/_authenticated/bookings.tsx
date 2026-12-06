@@ -1,6 +1,6 @@
 import { fetchBookings } from "@/lib/bookings-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { BookingDialog } from "@/components/BookingDialog";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ClientCardDialog } from "@/components/ClientCardDialog";
 import { CheckoutTimeDialog } from "@/components/CheckoutTimeDialog";
 import { VisitNoteEditor } from "@/components/VisitNoteEditor";
@@ -52,6 +53,7 @@ const isProblemFilter = (value: unknown): value is ProblemFilter =>
 
 export const Route = createFileRoute("/_authenticated/bookings")({
   validateSearch: (search) => ({
+    ...(search.view === "calendar" ? { view: "calendar" as const } : {}),
     q: typeof search.q === "string" ? search.q : "",
     date: typeof search.date === "string" ? search.date : "",
     status: typeof search.status === "string" ? search.status : "all",
@@ -90,7 +92,21 @@ function BookingsPage() {
   const [problemF, setProblemF] = useState<ProblemFilter | undefined>(search.problem);
 
   const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<typeof bookings extends (infer U)[] | undefined ? U : never | undefined>(undefined as never);
+  const [calendarDay, setCalendarDay] = useState<string | null>(null);
+  const [calendarBookingDate, setCalendarBookingDate] = useState<string | null>(null);
+  const [editing, setEditing] = useState<BookingRow>();
+  const bookingInitial = useMemo(() => editing ? toDraft(editing) : undefined, [editing]);
+  const bookingDefaults = useMemo(() => calendarBookingDate ? { visit_date: calendarBookingDate, visit_time: "" } : undefined, [calendarBookingDate]);
+  const createBooking = (date: string | null = null) => {
+    setEditing(undefined);
+    setCalendarBookingDate(date);
+    setOpen(true);
+  };
+  const editBooking = (booking: BookingRow) => {
+    setCalendarBookingDate(null);
+    setEditing(booking);
+    setOpen(true);
+  };
   const [clientDialogId, setClientDialogId] = useState<string | null>(null);
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
   const [completionBooking, setCompletionBooking] = useState<BookingRow | null>(null);
@@ -346,14 +362,14 @@ function BookingsPage() {
         </div>
         <div className="flex gap-2">
           {canSeeFinance() && <Button variant="outline" onClick={exportCSV} disabled={historyError || !bookings}><Download className="mr-1 h-4 w-4" />Експорт CSV</Button>}
-          <Button onClick={() => { setEditing(undefined as never); setOpen(true); }}>
+          <Button onClick={() => createBooking()}>
             <Plus className="mr-1 h-4 w-4" />Додати
           </Button>
         </div>
       </div>
 
       {historyError && <p role="alert" className="text-sm text-destructive">Не вдалося завантажити всі бронювання. Оновіть сторінку.</p>}
-      <Tabs defaultValue="list">
+      <Tabs defaultValue={search.view ?? "list"}>
         <TabsList>
           <TabsTrigger value="list">Список</TabsTrigger>
           <TabsTrigger value="calendar">Календар</TabsTrigger>
@@ -418,10 +434,7 @@ function BookingsPage() {
               onPaymentChange={(payment_status) => paymentMut.mutate({ id: b.id, payment_status })}
               onStatusChange={(status) => changeStatus(b, status)}
               onLunchStatusChange={(lunch_status) => statusMut.mutate({ booking: b, status: b.status, lunch_status })}
-              onEdit={() => {
-                setEditing(b as never);
-                setOpen(true);
-              }}
+              onEdit={() => editBooking(b)}
               onDelete={() => delMut.mutate(b.id)}
             />
           ))}
@@ -432,13 +445,17 @@ function BookingsPage() {
           <CalendarView
             bookings={bookings ?? []}
             clientMetaById={clientMetaById}
+            selectedDay={calendarDay}
+            dayOpen={Boolean(calendarDay && !open)}
+            onDayChange={setCalendarDay}
+            onCreate={createBooking}
+            onEdit={editBooking}
             onSelect={(b) => {
               if (b.client_id) {
                 setClientDialogId(b.client_id);
                 setClientDialogOpen(true);
               } else {
-                setEditing(b as never);
-                setOpen(true);
+                editBooking(b);
               }
             }}
             formatLabelFn={(k) => settings ? formatLabel(settings.formats, k) : k}
@@ -449,7 +466,12 @@ function BookingsPage() {
       <BookingDialog
         open={open}
         onOpenChange={setOpen}
-        initial={editing ? toDraft(editing) : undefined}
+        initial={bookingInitial}
+        defaults={bookingDefaults}
+        calendarVisit={Boolean(calendarBookingDate)}
+        onSaved={(date) => {
+          if (calendarDay) setCalendarDay(date);
+        }}
       />
       <ClientCardDialog
         open={clientDialogOpen}
@@ -928,16 +950,34 @@ function bookingHours(b: BookingRow): number | null {
 function CalendarView({
   bookings,
   clientMetaById,
+  selectedDay,
+  dayOpen,
+  onDayChange,
+  onCreate,
+  onEdit,
   onSelect,
   formatLabelFn,
 }: {
   bookings: BookingRow[];
   clientMetaById: ReadonlyMap<string, { attention_label: string | null; child_birthdate: string | null }>;
+  selectedDay: string | null;
+  dayOpen: boolean;
+  onDayChange: (day: string | null) => void;
+  onCreate: (day: string) => void;
+  onEdit: (b: BookingRow) => void;
   onSelect: (b: BookingRow) => void;
   formatLabelFn: (key: string) => string;
 }) {
   const today = new Date();
   const [cursor, setCursor] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+
+  useEffect(() => {
+    if (!selectedDay) return;
+    const [year, month] = selectedDay.split("-").map(Number);
+    setCursor((current) => current.getFullYear() === year && current.getMonth() === month - 1
+      ? current
+      : new Date(year, month - 1, 1));
+  }, [selectedDay]);
 
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
@@ -956,7 +996,7 @@ function CalendarView({
       map.set(b.visit_date, arr);
     }
     for (const arr of map.values()) {
-      arr.sort((a, b) => (a.visit_time ?? "").localeCompare(b.visit_time ?? ""));
+      arr.sort((a, b) => (a.visit_time || "99:99").localeCompare(b.visit_time || "99:99"));
     }
     return map;
   }, [bookings]);
@@ -986,6 +1026,9 @@ function CalendarView({
     for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
     return childPalette[h % childPalette.length];
   };
+
+  const dayVisits = selectedDay ? byDate.get(selectedDay) ?? [] : [];
+  const dayLabel = (day: string) => day.split("-").reverse().join(".");
 
   return (
     <Card>
@@ -1022,7 +1065,12 @@ function CalendarView({
                 className={`min-h-24 rounded-md border p-1.5 text-xs flex flex-col gap-1 ${isToday ? "border-primary bg-primary/5" : "bg-card"}`}
               >
                 <div className="flex items-center justify-between">
-                  <span className={`font-semibold ${isToday ? "text-primary" : ""}`}>{d.getDate()}</span>
+                  <button
+                    type="button"
+                    className="rounded px-1 text-left font-semibold hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                    aria-label={"Відкрити записи на " + dayLabel(ds)}
+                    onClick={() => onDayChange(ds)}
+                  >{d.getDate()}</button>
                   {items.length > 0 && (
                     <span className="text-[10px] text-muted-foreground">{items.length} · {totalHours}г</span>
                   )}
@@ -1062,7 +1110,12 @@ function CalendarView({
                     );
                   })}
                   {items.length > 4 && (
-                    <div className="text-[10px] text-muted-foreground px-1">+{items.length - 4} ще</div>
+                    <button
+                      type="button"
+                      onClick={() => onDayChange(ds)}
+                      aria-label={dayLabel(ds) + ": +" + (items.length - 4) + " ще"}
+                      className="w-full rounded px-1 text-left text-[10px] font-medium text-primary hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                    >+{items.length - 4} ще</button>
                   )}
                 </div>
               </div>
@@ -1070,6 +1123,35 @@ function CalendarView({
           })}
         </div>
       </CardContent>
+      <Sheet open={dayOpen} onOpenChange={(isOpen) => { if (!isOpen) onDayChange(null); }}>
+        <SheetContent side="right" className="w-full max-w-full overflow-y-auto sm:max-w-md">
+          <SheetHeader className="pr-10">
+            <SheetTitle>Візити на {selectedDay ? dayLabel(selectedDay) : "—"}</SheetTitle>
+            <SheetDescription>Усі записи на день · час за Києвом</SheetDescription>
+          </SheetHeader>
+          <div className="mt-4 space-y-4">
+            <Button className="w-full" onClick={() => { if (selectedDay) onCreate(selectedDay); }}>
+              <Plus className="mr-1 h-4 w-4" />Записати на цей день
+            </Button>
+            {dayVisits.length ? (
+              <ul className="space-y-2">
+                {dayVisits.map((booking) => (
+                  <li key={booking.id}>
+                    <button type="button" onClick={() => onEdit(booking)}
+                      className="grid w-full grid-cols-[auto_1fr] items-start gap-3 rounded-md border p-3 text-left hover:bg-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                      <span className="text-sm font-semibold tabular-nums">{booking.visit_time ? formatTime(booking.visit_time) : "Без часу"}</span>
+                      <span className="min-w-0">
+                        <span className="block break-words text-sm font-medium">{booking.child_name}</span>
+                        <span className="block text-xs text-muted-foreground">{formatLabelFn(booking.format)} · {booking.status}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">На цей день записів немає.</p>}
+          </div>
+        </SheetContent>
+      </Sheet>
     </Card>
   );
 }
